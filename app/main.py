@@ -43,7 +43,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="US Checkpoint Wait Picture", lifespan=lifespan)
-app.add_middleware(GZipMiddleware, minimum_size=500)
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
 BASE = os.path.dirname(__file__)
 app.mount("/static", StaticFiles(directory=os.path.join(BASE, "static")), name="static")
