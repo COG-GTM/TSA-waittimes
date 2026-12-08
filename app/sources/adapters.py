@@ -431,16 +431,35 @@ async def fetch_bos(client: httpx.AsyncClient) -> FetchResult:
 
 
 # ---------------------------------------------------------------- PIT (ACAA wait-times API used by flypittsburgh.com; Zensors-derived)
-async def fetch_pit(client: httpx.AsyncClient) -> FetchResult:
-    r = await client.get(
-        "https://acaa-dna-api-prod.azure-api.net/tsa/wait-times",
+PIT_API = "https://acaa-dna-api-prod.azure-api.net/tsa/wait-times"
+PIT_PAGE = "https://flypittsburgh.com/pittsburgh-international-airport/security/"
+_PIT_KEY_RE = re.compile(r"Ocp-Apim-Subscription-Key[\"']?\s*:\s*[\"']([0-9a-fA-F]{32})[\"']")
+_pit_key = "59f0c26857ef4c72a65de0fe31299cc8"
+
+
+async def _pit_get(client: httpx.AsyncClient) -> httpx.Response:
+    return await client.get(
+        PIT_API,
         headers={
             **HEADERS,
-            "Ocp-Apim-Subscription-Key": "92cd43f60453443098d08528bf0c994e",
+            "Ocp-Apim-Subscription-Key": _pit_key,
             "Origin": "https://flypittsburgh.com",
             "Referer": "https://flypittsburgh.com/",
         },
     )
+
+
+async def fetch_pit(client: httpx.AsyncClient) -> FetchResult:
+    global _pit_key
+    r = await _pit_get(client)
+    if r.status_code == 401:
+        # ACAA rotates the key its own page ships; re-read it from there.
+        page = await client.get(PIT_PAGE, headers={"Accept": "text/html"}, follow_redirects=True)
+        page.raise_for_status()
+        m = _PIT_KEY_RE.search(page.text)
+        if m and m.group(1) != _pit_key:
+            _pit_key = m.group(1)
+            r = await _pit_get(client)
     r.raise_for_status()
     data = r.json()
     obs = []

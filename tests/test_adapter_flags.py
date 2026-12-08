@@ -171,3 +171,30 @@ def test_adapters_raise_on_http_error(fetch: Any) -> None:
 
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(go())
+
+
+def test_pit_rereads_rotated_subscription_key_from_airport_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adapters, "_pit_key", "0" * 32)
+    new_key = "a" * 32
+    keys_sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "flypittsburgh.com":
+            return httpx.Response(200, text=f'headers:{{"Ocp-Apim-Subscription-Key":"{new_key}"}}')
+        key = request.headers["Ocp-Apim-Subscription-Key"]
+        keys_sent.append(key)
+        if key != new_key:
+            return httpx.Response(401, json={"statusCode": 401})
+        return httpx.Response(
+            200,
+            json=[{"checkpointName": "Main", "queueName": "General", "status": "Open", "waitTime": 4}],
+        )
+
+    async def go() -> FetchResult:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await adapters.fetch_pit(client)
+
+    result = asyncio.run(go())
+    assert keys_sent == ["0" * 32, new_key]
+    assert adapters._pit_key == new_key
+    assert [(o.wait_seconds, o.is_open) for o in result.observations] == [(240, True)]
